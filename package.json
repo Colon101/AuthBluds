@@ -1,0 +1,23 @@
+{
+  "name": "authbluds",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "build:css": "tailwindcss -i ./popup/input.css -o ./popup/styles.css --minify",
+    "build": "npm run build:css",
+    "zip": "bash ./scripts/package-extension.sh",
+    "package": "npm run zip"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "tailwindcss": "^3.4.17"
+  },
+  "dependencies": {
+    "jsqr": "^1.4.0"
+  }
+}

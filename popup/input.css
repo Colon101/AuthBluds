@@ -1,0 +1,40 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  * {
+    @apply box-border;
+  }
+
+  body {
+    @apply overflow-x-hidden;
+  }
+}
+
+@layer components {
+  .entry-list {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(148 163 184 / 0.7) transparent;
+    scrollbar-gutter: stable;
+  }
+
+  .entry-list::-webkit-scrollbar {
+    width: 8px;
+  }
+
+  .entry-list::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .entry-list::-webkit-scrollbar-thumb {
+    background-color: rgb(148 163 184 / 0.55);
+    border: 2px solid transparent;
+    border-radius: 9999px;
+    background-clip: content-box;
+  }
+
+  .entry-list:hover::-webkit-scrollbar-thumb {
+    background-color: rgb(100 116 139 / 0.75);
+  }
+}

@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AuthBluds Manager</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body class="m-0 min-h-screen bg-slate-100 text-slate-800 antialiased">
+    <div class="mx-auto flex w-full max-w-5xl flex-col gap-4 p-5">
+      <header class="rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm">
+        <div class="flex items-start justify-between gap-4">
+          <div>
+            <h1 class="text-xl font-semibold tracking-tight text-slate-900">AuthBluds Manager</h1>
+            <p class="mt-1 text-sm text-slate-500">Manage tokens, imports, and settings in one place.</p>
+          </div>
+          <div id="globalTimer" class="rounded-lg border border-slate-300 bg-slate-900 px-3 py-2 font-mono text-sm font-medium text-slate-100">--s</div>
+        </div>
+      </header>
+
+      <section class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div class="grid gap-3 md:grid-cols-[1fr_auto] md:items-end">
+          <label class="block text-sm text-slate-700">
+            Search
+            <input
+              id="searchInput"
+              type="search"
+              class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-200"
+              placeholder="Issuer, account, notes"
+            />
+          </label>
+
+          <div class="flex flex-wrap gap-2 md:justify-end">
+            <button id="addBtn" class="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50">Add</button>
+            <button id="importToggleBtn" class="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50">Import</button>
+            <button id="settingsBtn" class="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50">Settings</button>
+            <button id="exportBtn" class="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50">Export</button>
+          </div>
+        </div>
+
+        <label class="mt-3 inline-flex items-center gap-2 text-sm text-slate-600">
+          <input id="favoritesOnlyToggle" type="checkbox" class="h-4 w-4 rounded border-slate-300 text-slate-700" />
+          Favorites only
+        </label>
+      </section>
+
+      <section id="importPanel" class="hidden rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div class="space-y-3">
+          <h2 class="text-base font-semibold text-slate-900">Import</h2>
+          <p class="text-sm text-slate-500">Import `otpauth://` and Google export `otpauth-migration://` payloads.</p>
+
+          <textarea
+            id="importText"
+            rows="5"
+            class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-200"
+            placeholder="Paste URI(s), one per line"
+          ></textarea>
+
+          <div
+            id="pasteImageZone"
+            tabindex="0"
+            class="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-3 text-center text-sm text-slate-500 outline-none transition focus:border-slate-400 focus:bg-white"
+          >
+            Paste QR image here (`Ctrl+V`)
+          </div>
+
+          <div class="flex flex-wrap gap-2">
+            <button id="importTextBtn" class="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm font-medium text-slate-100 transition hover:bg-black">Import Text</button>
+            <button id="openQrBtn" class="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50">Camera QR</button>
+            <button id="uploadQrImageBtn" class="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50">Upload QR Image</button>
+            <button id="importBackupBtn" class="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50">Import Backup</button>
+            <input id="backupFileInput" type="file" accept="application/json,.json" class="hidden" />
+            <input id="importQrImageInput" type="file" accept="image/*" class="hidden" />
+          </div>
+
+          <p id="importStatus" class="status text-sm text-slate-500"></p>
+        </div>
+      </section>
+
+      <section id="settingsPanel" class="hidden rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div class="space-y-3">
+          <h2 class="text-base font-semibold text-slate-900">Settings</h2>
+          <label class="inline-flex items-center gap-2 text-sm text-slate-600">
+            <input id="sortBySiteToggle" type="checkbox" class="h-4 w-4 rounded border-slate-300 text-slate-700" checked />
+            Sort tokens by active website in popup
+          </label>
+        </div>
+      </section>
+
+      <main id="entryList" class="grid gap-3"></main>
+      <p id="emptyState" class="hidden rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-500">
+        No tokens yet. Add one or import from Google Authenticator.
+      </p>
+    </div>
+
+    <div id="entryModal" class="hidden fixed inset-0 z-20 flex items-center justify-center bg-slate-900/50 p-3">
+      <form id="entryForm" class="max-h-[95vh] w-full max-w-md overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl" novalidate>
+        <div class="space-y-3">
+          <h2 id="entryModalTitle" class="text-base font-semibold text-slate-900">Add Account</h2>
+          <input id="entryId" type="hidden" />
+
+          <label class="block text-sm text-slate-700">
+            Issuer
+            <input id="issuerInput" type="text" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-200" placeholder="GitHub" required />
+          </label>
+
+          <label class="block text-sm text-slate-700">
+            Account
+            <input id="accountInput" type="text" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-200" placeholder="name@example.com" required />
+          </label>
+
+          <label class="block text-sm text-slate-700">
+            Secret (Base32)
+            <input id="secretInput" type="text" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-sm focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-200" placeholder="JBSWY3DPEHPK3PXP" required />
+          </label>
+
+          <label class="block text-sm text-slate-700">
+            Type
+            <select id="typeInput" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-200">
+              <option value="totp">TOTP</option>
+              <option value="hotp">HOTP</option>
+            </select>
+          </label>
+
+          <div class="grid grid-cols-2 gap-2">
+            <label class="block text-sm text-slate-700">
+              Algorithm
+              <select id="algorithmInput" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-200">
+                <option value="SHA1">SHA1</option>
+                <option value="SHA256">SHA256</option>
+                <option value="SHA512">SHA512</option>
+              </select>
+            </label>
+            <label class="block text-sm text-slate-700">
+              Digits
+              <select id="digitsInput" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-200">
+                <option value="6">6</option>
+                <option value="8">8</option>
+              </select>
+            </label>
+          </div>
+
+          <div id="totpFields" class="grid grid-cols-2 gap-2">
+            <label class="block text-sm text-slate-700">
+              Period (sec)
+              <input id="periodInput" type="number" min="5" max="120" value="30" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-200" />
+            </label>
+            <div></div>
+          </div>
+
+          <div id="hotpFields" class="hidden grid grid-cols-2 gap-2">
+            <label class="block text-sm text-slate-700">
+              Counter
+              <input id="counterInput" type="number" min="0" step="1" value="0" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-200" />
+            </label>
+            <div></div>
+          </div>
+
+          <label class="block text-sm text-slate-700">
+            Notes
+            <textarea id="notesInput" rows="2" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-200" placeholder="Optional"></textarea>
+          </label>
+
+          <div class="flex flex-wrap gap-2 pt-1">
+            <button type="submit" class="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm font-medium text-slate-100 transition hover:bg-black">Save</button>
+            <button id="cancelEntryBtn" type="button" class="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50">Cancel</button>
+          </div>
+        </div>
+      </form>
+    </div>
+
+    <div id="qrModal" class="hidden fixed inset-0 z-20 flex items-center justify-center bg-slate-900/50 p-3">
+      <div class="max-h-[95vh] w-full max-w-md overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl">
+        <div class="space-y-3">
+          <h2 class="text-base font-semibold text-slate-900">QR Import</h2>
+          <p class="text-sm text-slate-500">Use camera, upload image, or paste payload text.</p>
+          <video id="qrVideo" class="min-h-[180px] w-full rounded-xl border border-slate-300 bg-slate-900" autoplay muted playsinline></video>
+          <div class="flex flex-wrap gap-2">
+            <button id="startCameraBtn" class="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50">Start Camera</button>
+            <button id="stopCameraBtn" class="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50">Stop</button>
+            <label class="inline-flex cursor-pointer items-center rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50">
+              Import Image
+              <input id="qrImageInput" type="file" accept="image/*" class="hidden" />
+            </label>
+          </div>
+
+          <label class="block text-sm text-slate-700">
+            Fallback payload
+            <textarea id="qrFallbackText" rows="3" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-200" placeholder="Paste otpauth:// or otpauth-migration://"></textarea>
+          </label>
+
+          <div class="flex flex-wrap gap-2 pt-1">
+            <button id="importQrFallbackBtn" class="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm font-medium text-slate-100 transition hover:bg-black">Import Payload</button>
+            <button id="closeQrBtn" class="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50">Close</button>
+          </div>
+          <p id="qrStatus" class="status text-sm text-slate-500"></p>
+        </div>
+      </div>
+    </div>
+
+    <template id="entryTemplate">
+      <article class="entry-card rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div class="entry-head flex items-start justify-between gap-3">
+          <div class="min-w-0">
+            <h3 class="issuer truncate text-base font-semibold text-slate-900"></h3>
+            <p class="account truncate text-sm text-slate-500"></p>
+          </div>
+          <button class="favorite-btn h-8 w-8 rounded-lg border border-slate-200 bg-white text-lg leading-none text-slate-400" title="Favorite">☆</button>
+        </div>
+
+        <div class="code-line mt-2 flex items-center justify-between gap-2">
+          <code class="otp-code font-mono text-3xl font-semibold tracking-[0.12em] text-slate-900"></code>
+          <button class="copy-btn rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50">Copy</button>
+        </div>
+
+        <p class="next-code mt-1 text-sm text-slate-500"></p>
+
+        <div class="meta-line mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+          <span class="type-pill rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] text-slate-600"></span>
+          <span class="timer"></span>
+        </div>
+
+        <p class="notes hidden mt-2 whitespace-pre-wrap text-sm text-slate-600"></p>
+
+        <div class="entry-actions mt-3 flex flex-wrap gap-2">
+          <button class="next-btn hidden rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50">Next HOTP</button>
+          <button class="edit-btn rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50">Edit</button>
+          <button class="delete-btn rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700 transition hover:bg-rose-100">Delete</button>
+        </div>
+      </article>
+    </template>
+
+    <script src="./vendor/jsqr.js"></script>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

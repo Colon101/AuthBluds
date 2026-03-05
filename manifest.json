@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "AuthBluds Authenticator",
+  "version": "1.0.0",
+  "description": "Offline TOTP/HOTP authenticator with Google Authenticator migration import and QR support.",
+  "permissions": [
+    "storage",
+    "clipboardWrite",
+    "tabs"
+  ],
+  "action": {
+    "default_title": "AuthBluds Authenticator",
+    "default_popup": "popup/popup.html"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "authbluds-authenticator@local",
+      "strict_min_version": "109.0"
+    }
+  }
+}
