@@ -14,7 +14,7 @@ Everything runs locally in the Firefox extension popup and data is stored in `br
 - Current code shown large + next TOTP code shown smaller
 - Minimal popup for daily use (codes + gear icon)
 - Dedicated manager page for add/import/settings
-- Popup can sort tokens for the active website (domain-aware)
+- Popup can sort tokens for explicitly bound exact HTTPS hostnames
 - Manual add/edit/delete token entries
 - Favorites and search
 - Import standard `otpauth://` payloads
@@ -23,7 +23,7 @@ Everything runs locally in the Firefox extension popup and data is stored in `br
 - Direct QR image upload from the Import panel (for Google export QR screenshots)
 - Paste QR images directly from clipboard (`Ctrl+V`)
 - Fallback import by pasting QR payload text
-- JSON backup export/import
+- Passphrase-encrypted, authenticated JSON backup export/import
 
 ## Install (Temporary in Firefox)
 
@@ -69,3 +69,9 @@ Output files are written to `dist/`:
 
 Secrets are stored locally in Firefox extension storage in plain form so OTP generation can work offline.
 Use OS-level account/device security and avoid running untrusted browser profiles.
+
+Backup exports use a versioned PBKDF2/AES-GCM envelope and require a passphrase of at least 12 characters. The passphrase and derived key are never stored. Older plaintext JSON backups can only be imported after explicitly enabling the unsafe legacy compatibility option and confirming the warning.
+
+Imports are limited to 200 entries and conservative text, decoded-payload, field, and image sizes. Invalid preexisting entries are isolated during load so they cannot prevent valid accounts from generating codes.
+
+Website-aware ordering is opt-in per entry: add one or more exact HTTPS hostnames in the manager. Unbound entries receive no site-based promotion, and related or attacker-controlled suffixes do not match.
