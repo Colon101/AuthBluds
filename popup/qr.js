@@ -1,3 +1,32 @@
+import { SECURITY_LIMITS } from "./limits.js";
+
+export function assertQrFileAllowed(file) {
+  if (!file || !Number.isSafeInteger(file.size) || file.size <= 0) {
+    throw new Error("QR image file is empty or invalid.");
+  }
+  if (file.size > SECURITY_LIMITS.maxQrFileBytes) {
+    throw new Error(`QR image exceeds the ${Math.floor(SECURITY_LIMITS.maxQrFileBytes / 1024 / 1024)} MB file limit.`);
+  }
+  if (typeof file.type !== "string" || !file.type.toLowerCase().startsWith("image/")) {
+    throw new Error("QR import requires an image file.");
+  }
+}
+
+export function assertQrDimensions(width, height) {
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0) {
+    throw new Error("QR image dimensions are invalid.");
+  }
+  if (
+    width > SECURITY_LIMITS.maxQrSide ||
+    height > SECURITY_LIMITS.maxQrSide ||
+    width * height > SECURITY_LIMITS.maxQrPixels
+  ) {
+    throw new Error(
+      `QR image exceeds the ${SECURITY_LIMITS.maxQrSide}px side or ${SECURITY_LIMITS.maxQrPixels}-pixel limit.`
+    );
+  }
+}
+
 export function qrSupportStatus() {
   const cameraSupported = "BarcodeDetector" in globalThis;
   return {
@@ -31,6 +60,7 @@ export class QrScanner {
   }
 
   decodeBitmapWithJsQr(bitmap) {
+    assertQrDimensions(bitmap.width, bitmap.height);
     const jsQR = globalThis.jsQR;
     if (typeof jsQR !== "function") {
       throw new Error("QR image decoder is unavailable.");
@@ -60,13 +90,21 @@ export class QrScanner {
     this.video = videoEl;
     this.stream = await navigator.mediaDevices.getUserMedia({
       video: {
-        facingMode: "environment"
+        facingMode: "environment",
+        width: { ideal: 1280, max: SECURITY_LIMITS.maxQrSide },
+        height: { ideal: 720, max: SECURITY_LIMITS.maxQrSide }
       },
       audio: false
     });
 
-    this.video.srcObject = this.stream;
-    await this.video.play();
+    try {
+      this.video.srcObject = this.stream;
+      await this.video.play();
+      assertQrDimensions(this.video.videoWidth, this.video.videoHeight);
+    } catch (error) {
+      this.stop();
+      throw error;
+    }
 
     this.running = true;
     this.loop();
@@ -116,8 +154,10 @@ export class QrScanner {
   }
 
   async scanImage(file) {
+    assertQrFileAllowed(file);
     const bitmap = await createImageBitmap(file);
     try {
+      assertQrDimensions(bitmap.width, bitmap.height);
       if ("BarcodeDetector" in globalThis) {
         await this.ensureDetector();
         const codes = await this.detector.detect(bitmap);

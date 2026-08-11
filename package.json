@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node --test",
     "build:css": "tailwindcss -i ./popup/input.css -o ./popup/styles.css --minify",
     "build": "npm run build:css",
     "zip": "bash ./scripts/package-extension.sh",
@@ -13,7 +13,7 @@
   "keywords": [],
   "author": "",
   "license": "ISC",
-  "type": "commonjs",
+  "type": "module",
   "devDependencies": {
     "tailwindcss": "^3.4.17"
   },

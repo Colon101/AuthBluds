@@ -1,8 +1,28 @@
-import { bytesToBase32, normalizeBase32 } from "./otp.js";
+import { bytesToBase32 } from "./otp.js";
+import { SECURITY_LIMITS } from "./limits.js";
+import { assertUtf8ByteLength, validateEntry } from "./security.js";
 
 function decodeBase64Url(input) {
+  if (typeof input !== "string" || input.length > SECURITY_LIMITS.maxMigrationBase64Chars) {
+    throw new Error("Migration payload exceeds the Base64 input limit.");
+  }
+  if (!/^[A-Za-z0-9_-]+={0,2}$/.test(input)) {
+    throw new Error("Migration payload is not valid Base64URL.");
+  }
+  const estimatedBytes = Math.floor((input.replace(/=+$/, "").length * 3) / 4);
+  if (estimatedBytes > SECURITY_LIMITS.maxMigrationDecodedBytes) {
+    throw new Error("Migration payload exceeds the decoded byte limit.");
+  }
   const padded = input.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(input.length / 4) * 4, "=");
-  const binary = atob(padded);
+  let binary;
+  try {
+    binary = atob(padded);
+  } catch {
+    throw new Error("Migration payload is not valid Base64URL.");
+  }
+  if (binary.length > SECURITY_LIMITS.maxMigrationDecodedBytes) {
+    throw new Error("Migration payload exceeds the decoded byte limit.");
+  }
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) {
     bytes[i] = binary.charCodeAt(i);
@@ -42,6 +62,10 @@ function readVarint(bytes, offset) {
 
 function readLenDelimited(bytes, offset) {
   const lengthVar = readVarint(bytes, offset);
+  const remaining = BigInt(bytes.length - lengthVar.offset);
+  if (lengthVar.value > remaining || lengthVar.value > BigInt(SECURITY_LIMITS.maxMigrationDecodedBytes)) {
+    throw new Error("Invalid length-delimited field in migration payload.");
+  }
   const length = Number(lengthVar.value);
   const start = lengthVar.offset;
   const end = start + length;
@@ -61,12 +85,14 @@ function skipField(bytes, offset, wireType) {
     return readVarint(bytes, offset).offset;
   }
   if (wireType === 1) {
+    if (offset + 8 > bytes.length) throw new Error("Unexpected end of migration payload.");
     return offset + 8;
   }
   if (wireType === 2) {
     return readLenDelimited(bytes, offset).offset;
   }
   if (wireType === 5) {
+    if (offset + 4 > bytes.length) throw new Error("Unexpected end of migration payload.");
     return offset + 4;
   }
   throw new Error(`Unsupported wire type ${wireType} in migration payload.`);
@@ -167,6 +193,9 @@ function parseMigrationPayload(bytes) {
     const wireType = Number(key.value & 0x07n);
 
     if (field === 1 && wireType === 2) {
+      if (out.otpParameters.length >= SECURITY_LIMITS.maxEntries) {
+        throw new Error(`Migration payload exceeds the ${SECURITY_LIMITS.maxEntries}-entry limit.`);
+      }
       const block = readLenDelimited(bytes, offset);
       out.otpParameters.push(parseOtpParameters(block.bytes));
       offset = block.offset;
@@ -180,44 +209,50 @@ function parseMigrationPayload(bytes) {
 }
 
 function normalizeAlgo(enumValue) {
+  if (enumValue === 1) return "SHA1";
   if (enumValue === 2) return "SHA256";
   if (enumValue === 3) return "SHA512";
-  return "SHA1";
+  throw new Error(`Unsupported migration algorithm: ${enumValue}`);
 }
 
 function normalizeDigits(enumValue) {
+  if (enumValue === 1) return 6;
   if (enumValue === 2) return 8;
-  return 6;
+  throw new Error(`Unsupported migration digit count: ${enumValue}`);
 }
 
 function normalizeType(enumValue) {
   if (enumValue === 1) return "hotp";
-  return "totp";
+  if (enumValue === 2) return "totp";
+  throw new Error(`Unsupported migration OTP type: ${enumValue}`);
 }
 
 function makeEntryFromParsed(data) {
   const issuer = String(data.issuer || "").trim();
   const account = String(data.account || "").trim();
 
-  return {
+  return validateEntry({
     id: crypto.randomUUID(),
     issuer: issuer || "Unknown Issuer",
     account: account || "Unknown Account",
-    secret: normalizeBase32(data.secret),
-    type: data.type || "totp",
-    algorithm: data.algorithm || "SHA1",
-    digits: Number(data.digits || 6),
-    period: Math.max(5, Number(data.period || 30)),
-    counter: Math.max(0, Number(data.counter || 0)),
+    secret: data.secret,
+    type: data.type ?? "totp",
+    algorithm: data.algorithm ?? "SHA1",
+    digits: data.digits ?? 6,
+    period: data.period ?? 30,
+    counter: data.counter ?? 0,
     favorite: false,
     notes: "",
+    hostBindings: [],
     createdAt: Date.now(),
     updatedAt: Date.now()
-  };
+  });
 }
 
 export function parseOtpAuthUri(uri) {
-  const trimmed = String(uri || "").trim();
+  const raw = String(uri || "");
+  assertUtf8ByteLength(raw, SECURITY_LIMITS.maxImportTextBytes, "Import payload");
+  const trimmed = raw.trim();
   if (!trimmed) throw new Error("Empty import payload.");
 
   let url;
@@ -236,7 +271,12 @@ export function parseOtpAuthUri(uri) {
     throw new Error(`Unsupported OTP type: ${type}`);
   }
 
-  const labelRaw = decodeURIComponent(url.pathname.replace(/^\//, "")).trim();
+  let labelRaw;
+  try {
+    labelRaw = decodeURIComponent(url.pathname.replace(/^\//, "")).trim();
+  } catch {
+    throw new Error("otpauth URI label is malformed.");
+  }
   let issuerFromLabel = "";
   let account = labelRaw;
 
@@ -246,16 +286,16 @@ export function parseOtpAuthUri(uri) {
     account = rest.join(":").trim();
   }
 
-  const secret = normalizeBase32(url.searchParams.get("secret") || "");
+  const secret = url.searchParams.get("secret") || "";
   if (!secret) {
     throw new Error("otpauth URI is missing a secret.");
   }
 
   const issuer = (url.searchParams.get("issuer") || issuerFromLabel || "Unknown Issuer").trim();
   const algorithm = (url.searchParams.get("algorithm") || "SHA1").toUpperCase();
-  const digits = Number(url.searchParams.get("digits") || "6");
-  const period = Number(url.searchParams.get("period") || "30");
-  const counter = Number(url.searchParams.get("counter") || "0");
+  const digits = url.searchParams.get("digits") || "6";
+  const period = url.searchParams.get("period") || "30";
+  const counter = url.searchParams.get("counter") || "0";
 
   return makeEntryFromParsed({
     issuer,
@@ -264,13 +304,15 @@ export function parseOtpAuthUri(uri) {
     type,
     algorithm,
     digits,
-    period: Number.isFinite(period) ? period : 30,
-    counter: Number.isFinite(counter) ? counter : 0
+    period,
+    counter
   });
 }
 
 export function parseMigrationUri(uri) {
-  const trimmed = String(uri || "").trim();
+  const raw = String(uri || "");
+  assertUtf8ByteLength(raw, SECURITY_LIMITS.maxImportTextBytes, "Migration URI");
+  const trimmed = raw.trim();
   if (!trimmed.startsWith("otpauth-migration://")) {
     throw new Error("Not a migration URI.");
   }
@@ -290,7 +332,6 @@ export function parseMigrationUri(uri) {
   }
 
   return payload.otpParameters
-    .filter((item) => item.secret?.length)
     .map((item) =>
       makeEntryFromParsed({
         issuer: item.issuer,
@@ -306,7 +347,9 @@ export function parseMigrationUri(uri) {
 }
 
 export function parseImportText(text) {
-  const value = String(text || "").trim();
+  const raw = String(text || "");
+  assertUtf8ByteLength(raw, SECURITY_LIMITS.maxImportTextBytes, "Import text");
+  const value = raw.trim();
   if (!value) return [];
 
   const lines = value
@@ -319,10 +362,17 @@ export function parseImportText(text) {
   const out = [];
   for (const line of lines) {
     if (line.startsWith("otpauth-migration://")) {
-      out.push(...parseMigrationUri(line));
+      const parsed = parseMigrationUri(line);
+      if (out.length + parsed.length > SECURITY_LIMITS.maxEntries) {
+        throw new Error(`Import exceeds the ${SECURITY_LIMITS.maxEntries}-entry limit.`);
+      }
+      out.push(...parsed);
       continue;
     }
     if (line.startsWith("otpauth://")) {
+      if (out.length >= SECURITY_LIMITS.maxEntries) {
+        throw new Error(`Import exceeds the ${SECURITY_LIMITS.maxEntries}-entry limit.`);
+      }
       out.push(parseOtpAuthUri(line));
       continue;
     }

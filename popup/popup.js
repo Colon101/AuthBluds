@@ -1,8 +1,10 @@
-import { generateHotpSnapshot, generateTotpSnapshot } from "./otp.js";
+import { validateEntries } from "./security.js";
+import { hostnameFromActiveUrl, isEntryBoundToHostname } from "./site.js";
+import { buildSnapshotMap, refreshSnapshotMap } from "./snapshots.js";
 import { loadState, saveState } from "./storage.js";
 
 const ext = globalThis.browser ?? globalThis.chrome;
-const snapshots = new Map();
+let snapshots = new Map();
 const cardRefs = new Map();
 
 const ui = {};
@@ -18,22 +20,8 @@ let refreshTimer = 0;
 let timerAnimationFrame = 0;
 let renderedOrderKey = "";
 let activeSite = {
-  hostname: "",
-  rootDomain: "",
-  label: "",
-  hints: []
+  hostname: ""
 };
-
-const KNOWN_2ND_LEVEL_SUFFIXES = new Set([
-  "co.uk",
-  "org.uk",
-  "gov.uk",
-  "ac.uk",
-  "com.au",
-  "net.au",
-  "org.au",
-  "co.il"
-]);
 
 async function queryTabs(queryInfo) {
   if (globalThis.browser?.tabs?.query) {
@@ -77,55 +65,9 @@ async function createTab(tabInfo) {
   });
 }
 
-function unique(items) {
-  return [...new Set(items.filter(Boolean))];
-}
-
-function rootDomain(hostname) {
-  const parts = String(hostname || "")
-    .toLowerCase()
-    .split(".")
-    .filter(Boolean);
-
-  if (parts.length <= 2) {
-    return parts.join(".");
-  }
-
-  const last2 = parts.slice(-2).join(".");
-  if (KNOWN_2ND_LEVEL_SUFFIXES.has(last2) && parts.length >= 3) {
-    return parts.slice(-3).join(".");
-  }
-
-  return last2;
-}
-
-function parseHostname(url) {
-  if (!url || typeof url !== "string") return "";
-
-  try {
-    const parsed = new URL(url);
-    if (!/^https?:$/i.test(parsed.protocol)) return "";
-    return parsed.hostname.toLowerCase();
-  } catch {
-    return "";
-  }
-}
-
-function buildSiteContext(hostname) {
-  const root = rootDomain(hostname);
-  const label = root ? root.split(".")[0] : "";
-
-  return {
-    hostname,
-    rootDomain: root,
-    label,
-    hints: unique([hostname, root, label])
-  };
-}
-
 async function detectActiveSite() {
   if (!ext?.tabs?.query) {
-    activeSite = buildSiteContext("");
+    activeSite = { hostname: "" };
     return;
   }
 
@@ -135,26 +77,17 @@ async function detectActiveSite() {
       currentWindow: true
     });
 
-    const hostname = parseHostname(tabs?.[0]?.url || "");
-    activeSite = buildSiteContext(hostname);
+    activeSite = { hostname: hostnameFromActiveUrl(tabs?.[0]?.url || "") };
   } catch {
-    activeSite = buildSiteContext("");
+    activeSite = { hostname: "" };
   }
 }
 
 function entrySiteScore(entry) {
-  if (!state.settings.sortByActiveSite || !activeSite.hints.length) {
+  if (!state.settings.sortByActiveSite || !activeSite.hostname) {
     return 0;
   }
-
-  const haystack = `${entry.issuer} ${entry.account} ${entry.notes}`.toLowerCase();
-  let score = 0;
-
-  if (activeSite.hostname && haystack.includes(activeSite.hostname)) score += 5;
-  if (activeSite.rootDomain && haystack.includes(activeSite.rootDomain)) score += 3;
-  if (activeSite.label && haystack.includes(activeSite.label)) score += 2;
-
-  return score;
+  return isEntryBoundToHostname(entry, activeSite.hostname) ? 1 : 0;
 }
 
 function sortedEntries() {
@@ -303,7 +236,7 @@ function renderSiteLabel() {
   } else if (!activeSite.hostname) {
     labelText = "Site-aware sort: no active website detected";
   } else {
-    labelText = `Sorted for ${activeSite.rootDomain || activeSite.hostname}`;
+    labelText = `Exact host: ${activeSite.hostname}`;
   }
 
   setTextIfChanged(ui.siteLabel, labelText);
@@ -437,24 +370,11 @@ async function refreshSnapshots() {
   refreshBusy = true;
 
   try {
-    const now = Date.now();
-    await Promise.all(
-      state.entries.map(async (entry) => {
-        if (entry.type === "hotp") {
-          snapshots.set(entry.id, {
-            ...(await generateHotpSnapshot(entry)),
-            type: "hotp"
-          });
-          return;
-        }
-
-        snapshots.set(entry.id, {
-          ...(await generateTotpSnapshot(entry, now)),
-          type: "totp"
-        });
-      })
-    );
-
+    const sourceState = state;
+    const next = await refreshSnapshotMap(sourceState.entries, snapshots, {
+      onError: (entry, error) => console.error(`Unable to generate code for ${entry.id}:`, error)
+    });
+    if (state === sourceState) snapshots = next;
   } finally {
     refreshBusy = false;
   }
@@ -507,10 +427,12 @@ async function onEntryListClick(event) {
   }
 
   if (target.closest(".next-btn") && entry.type === "hotp") {
-    entry.counter = Number(entry.counter || 0) + 1;
-    entry.updatedAt = Date.now();
-    state = await saveState(state);
-    await refreshSnapshots();
+    const entries = validateEntries(state.entries.map((item) => item.id === entry.id
+      ? { ...item, counter: item.counter + 1, updatedAt: Date.now() }
+      : item));
+    const nextSnapshots = await buildSnapshotMap(entries);
+    state = await saveState({ ...state, entries });
+    snapshots = nextSnapshots;
     render();
   }
 }
@@ -525,6 +447,9 @@ async function init() {
   ui.entryTemplate = document.getElementById("entryTemplate");
 
   state = await loadState();
+  if (state.invalidEntries.length) {
+    console.warn(`${state.invalidEntries.length} invalid stored entries were isolated.`);
+  }
   await detectActiveSite();
   await refreshSnapshots();
   render({ forceRebuild: true });
@@ -535,7 +460,11 @@ async function init() {
   });
 
   ui.entryList.addEventListener("click", async (event) => {
-    await onEntryListClick(event);
+    try {
+      await onEntryListClick(event);
+    } catch (error) {
+      console.error(error);
+    }
   });
 
   refreshTimer = window.setInterval(async () => {

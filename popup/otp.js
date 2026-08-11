@@ -1,3 +1,5 @@
+import { SECURITY_LIMITS } from "./limits.js";
+
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const BASE32_LOOKUP = new Map([...BASE32_ALPHABET].map((c, i) => [c, i]));
 const KEY_CACHE = new Map();
@@ -90,6 +92,10 @@ async function getCryptoKey(secret, algorithm) {
     return KEY_CACHE.get(cacheKey);
   }
 
+  if (KEY_CACHE.size >= SECURITY_LIMITS.maxCachedKeys) {
+    KEY_CACHE.delete(KEY_CACHE.keys().next().value);
+  }
+
   const bytes = base32ToBytes(normalized);
   const promise = crypto.subtle.importKey(
     "raw",
@@ -103,6 +109,7 @@ async function getCryptoKey(secret, algorithm) {
   );
 
   KEY_CACHE.set(cacheKey, promise);
+  promise.catch(() => KEY_CACHE.delete(cacheKey));
   return promise;
 }
 
@@ -132,7 +139,10 @@ export function secondsRemaining(period = 30, now = Date.now()) {
 }
 
 export async function generateHotpSnapshot(entry) {
-  const counter = Number(entry.counter || 0);
+  const counter = Number(entry.counter ?? 0);
+  if (!Number.isSafeInteger(counter) || counter < 0) {
+    throw new Error("HOTP counter must be a safe nonnegative integer.");
+  }
   const code = await hotpCode(entry.secret, entry.algorithm, entry.digits, counter);
   return {
     code,
@@ -141,7 +151,10 @@ export async function generateHotpSnapshot(entry) {
 }
 
 export async function generateTotpSnapshot(entry, now = Date.now()) {
-  const period = Math.max(5, Number(entry.period || 30));
+  const period = Number(entry.period ?? 30);
+  if (!Number.isSafeInteger(period) || period < SECURITY_LIMITS.minPeriod || period > SECURITY_LIMITS.maxPeriod) {
+    throw new Error("TOTP period is outside the supported range.");
+  }
   const counter = Math.floor(now / 1000 / period);
   const remaining = secondsRemaining(period, now);
 

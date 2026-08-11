@@ -1,4 +1,5 @@
-import { normalizeBase32 } from "./otp.js";
+import { SECURITY_LIMITS } from "./limits.js";
+import { partitionEntries, validateEntries } from "./security.js";
 const STORAGE_KEY = "authbluds.v1";
 
 const ext = globalThis.browser ?? globalThis.chrome;
@@ -29,39 +30,15 @@ function callStorage(method, ...args) {
 
 export const defaultState = {
   entries: [],
+  invalidEntries: [],
   settings: {
     hideSecrets: true,
     sortByActiveSite: true
   }
 };
 
-function normalizeEntry(entry = {}) {
-  const now = Date.now();
-  const type = String(entry.type || "totp").toLowerCase() === "hotp" ? "hotp" : "totp";
-  const digits = Number(entry.digits || 6) === 8 ? 8 : 6;
-  const algorithm = ["SHA1", "SHA256", "SHA512"].includes(String(entry.algorithm || "SHA1").toUpperCase())
-    ? String(entry.algorithm || "SHA1").toUpperCase()
-    : "SHA1";
-
-  return {
-    id: entry.id || crypto.randomUUID(),
-    issuer: String(entry.issuer || "Unknown Issuer").trim(),
-    account: String(entry.account || "Unknown Account").trim(),
-    secret: normalizeBase32(entry.secret || ""),
-    type,
-    algorithm,
-    digits,
-    period: type === "totp" ? Math.max(5, Number(entry.period || 30)) : 30,
-    counter: type === "hotp" ? Math.max(0, Number(entry.counter || 0)) : 0,
-    favorite: Boolean(entry.favorite),
-    notes: String(entry.notes || "").trim(),
-    createdAt: Number(entry.createdAt || now),
-    updatedAt: Number(entry.updatedAt || now)
-  };
-}
-
 export function normalizeEntries(entries = []) {
-  return entries.map((entry) => normalizeEntry(entry));
+  return validateEntries(entries);
 }
 
 export async function loadState() {
@@ -72,8 +49,10 @@ export async function loadState() {
     return structuredClone(defaultState);
   }
 
+  const partitioned = partitionEntries(raw.entries);
   return {
-    entries: normalizeEntries(raw.entries || []),
+    entries: partitioned.valid,
+    invalidEntries: partitioned.invalid,
     settings: {
       hideSecrets: typeof raw.settings?.hideSecrets === "boolean" ? raw.settings.hideSecrets : true,
       sortByActiveSite: typeof raw.settings?.sortByActiveSite === "boolean" ? raw.settings.sortByActiveSite : true
@@ -83,7 +62,8 @@ export async function loadState() {
 
 export async function saveState(state) {
   const normalized = {
-    entries: normalizeEntries(state.entries || []),
+    entries: validateEntries(state.entries || []),
+    invalidEntries: [],
     settings: {
       hideSecrets: Boolean(state.settings?.hideSecrets),
       sortByActiveSite: state.settings?.sortByActiveSite !== false
@@ -98,20 +78,29 @@ export async function saveState(state) {
 }
 
 export function mergeEntries(existingEntries, incomingEntries) {
+  const existing = validateEntries(existingEntries);
+  const incoming = validateEntries(incomingEntries);
   const seen = new Set(
-    existingEntries.map((entry) =>
+    existing.map((entry) =>
       `${entry.type}|${entry.issuer.toLowerCase()}|${entry.account.toLowerCase()}|${entry.secret.toUpperCase()}`
     )
   );
+  const seenIds = new Set(existing.map((entry) => entry.id));
 
   const accepted = [];
-  for (const item of incomingEntries) {
-    const normalized = normalizeEntry(item);
+  for (const normalized of incoming) {
     const fingerprint = `${normalized.type}|${normalized.issuer.toLowerCase()}|${normalized.account.toLowerCase()}|${normalized.secret.toUpperCase()}`;
     if (seen.has(fingerprint)) continue;
+    if (seenIds.has(normalized.id)) {
+      throw new Error(`Imported entry ID conflicts with an existing entry: ${normalized.id}`);
+    }
+    if (existing.length + accepted.length >= SECURITY_LIMITS.maxEntries) {
+      throw new Error(`Import would exceed the ${SECURITY_LIMITS.maxEntries}-entry limit.`);
+    }
     seen.add(fingerprint);
+    seenIds.add(normalized.id);
     accepted.push(normalized);
   }
 
-  return [...existingEntries, ...accepted];
+  return [...existing, ...accepted];
 }
